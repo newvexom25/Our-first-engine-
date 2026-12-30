@@ -1,38 +1,45 @@
 # Our First Engine
 
-An independent, calculation-first chess engine with a UCI interface. This repository is separate from OpenChess; no OpenChess files or workflows are changed.
+An independent, calculation-first chess engine with a UCI interface. This repository is separate from OpenChess; its source code, branches, and workflows are not modified as part of this project.
 
 ## Design principles
 
-- Legal move generation and official chess-rule handling use the established `python-chess` rules library.
-- The engine's search is custom: it calculates concrete move continuations using negamax, alpha-beta search, and quiescence.
+- Legal move generation, move validation, and official chess-rule adjudication use the established `python-chess` rules library.
+- The search algorithm is custom: it calculates move consequences using negamax, alpha-beta search, and quiescence.
 - No neural network, learned evaluation, or opening book.
-- Terminal outcomes and material balance are the current scoring basis. No positional/strategic score is added.
-- A legal root move is not discarded because it immediately loses material. Each legal root move gets its own reply-branch set.
-- The branch layer keeps up to 20 opponent reply continuations beneath each legal root move and reserves forcing tactical replies (captures and promotions) where possible.
-- UCI supports position setup, search depth/time limits, MultiPV, and asynchronous stop handling.
+- The current evaluator uses terminal outcomes and material balance only. It does not add positional or strategic scores.
+- Every legal first move is considered, including sacrifices and moves with an immediate material loss.
+- Beneath each first move, the search retains up to 20 of the opponent's strongest reply lines. Checks, captures, and promotions receive tactical-preservation priority.
+- UCI currently supports the core commands needed for engine identification, position setup, depth/time-limited search, MultiPV, stopping, and quitting.
 
-## Current implementation stage
+## Important search limitation
 
-**Search prototype — not a finished or strength-validated engine.** The 20-branch layer currently means up to 20 reply continuations for every legal first move, with deeper lines searched using negamax. It is not yet a full-width 20-branch tree at every ply. The branch policy and performance need further measurement and refinement.
+The current 20-branch implementation creates up to 20 reply continuations for each legal first move. Each retained reply is then continued with a principal-variation search. It is **not yet a tree that retains 20 continuations at every later ply**. This distinction matters: the engine is still a prototype, not a completed full-width 20-branch calculator.
 
-The engine can calculate material consequences and forced terminal outcomes. Without positional evaluation, it cannot reliably rank every quiet position where no forced result is found; material is the transparent fallback in those positions.
+Without positional evaluation, the engine cannot reliably rank every quiet position when no forced terminal result appears in the searched lines. Material balance is the transparent fallback. Search strength and tactical reliability have not yet been independently measured.
 
-## Run
+## Install and run
 
-Requires Python 3.10+.
+Requires Python 3.10 or newer.
+
+```bash
+python -m pip install .
+our-first-engine
+```
+
+Alternatively, run directly from the repository:
 
 ```bash
 python -m pip install -r requirements.txt
 python -m src.engine
 ```
 
-The engine communicates over UCI on standard input/output. It is currently a Python program, not a packaged standalone executable.
+The program communicates through UCI on standard input/output. It is a Python package; it is not currently a standalone Android app or native executable.
 
-## Tests
+## Test
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-GitHub Actions runs the test suite on pushes and pull requests to `main`.
+GitHub Actions runs the test suite. Only after the test job succeeds does that workflow build and upload a source archive and Python wheel as downloadable artifacts.
