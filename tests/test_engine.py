@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import chess
 
-from src.engine import Searcher, UCIEngine, evaluate, select_reply_branches
+from our_first_engine.engine import Searcher, UCIEngine, evaluate, select_reply_branches
 
 
 class EngineRulesTests(unittest.TestCase):
