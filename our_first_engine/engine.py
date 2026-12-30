@@ -155,7 +155,7 @@ class Searcher:
         if not in_check:
             moves = [
                 move for move in moves
-                if board.is_capture(move) or move.promotion or board.gives_check(move)
+                if board.is_capture(move) or move.promotion
             ]
 
         for move in moves:
