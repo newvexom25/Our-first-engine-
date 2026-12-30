@@ -39,7 +39,7 @@ jobs:
               Path("README.md"),
               Path("pyproject.toml"),
               Path("requirements.txt"),
-              Path("src"),
+              Path("our_first_engine"),
               Path("tests"),
               Path(".github"),
           ]
