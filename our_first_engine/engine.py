@@ -339,20 +339,55 @@ class UCIEngine:
             thread.join()
         self.search_thread = None
 
+    @staticmethod
+    def _go_integer(tokens: list[str], name: str) -> Optional[int]:
+        """Read an integer-valued UCI go parameter, if present and valid."""
+        try:
+            index = tokens.index(name)
+            value = int(tokens[index + 1])
+        except (ValueError, IndexError):
+            return None
+        return max(0, value)
+
+    def parse_go_limits(
+        self, tokens: list[str], board: Optional[chess.Board] = None
+    ) -> tuple[int, Optional[int]]:
+        """Return (depth, movetime_ms) from common UCI go limits.
+
+        Explicit movetime takes precedence. Otherwise, use the clock belonging
+        to the side to move, reserving a small safety margin and allocating a
+        share of the remaining time plus most of the increment.
+        """
+        depth_value = self._go_integer(tokens, "depth")
+        depth = max(2, min(12, depth_value)) if depth_value else 4
+
+        if "infinite" in tokens:
+            return 12, None
+
+        movetime = self._go_integer(tokens, "movetime")
+        if movetime is not None:
+            return depth, max(1, movetime)
+
+        position = board or self.board
+        clock_name = "wtime" if position.turn == chess.WHITE else "btime"
+        increment_name = "winc" if position.turn == chess.WHITE else "binc"
+        remaining = self._go_integer(tokens, clock_name)
+        if remaining is None:
+            return depth, None
+
+        increment = self._go_integer(tokens, increment_name) or 0
+        moves_to_go = self._go_integer(tokens, "movestogo") or 30
+        moves_to_go = max(1, moves_to_go)
+
+        # Keep time in reserve for communication and the next move.
+        reserve = max(20, remaining // 20)
+        usable = max(1, remaining - reserve)
+        allocation = usable // moves_to_go + (increment * 4 // 5)
+        return depth, max(1, min(usable, allocation))
+
     def go(self, tokens: list[str]) -> None:
         self.finish_search()
-        depth = 4
-        movetime: Optional[int] = None
-        if "depth" in tokens:
-            try:
-                depth = max(2, min(12, int(tokens[tokens.index("depth") + 1])))
-            except (ValueError, IndexError):
-                pass
-        if "movetime" in tokens:
-            try:
-                movetime = max(1, int(tokens[tokens.index("movetime") + 1]))
-            except (ValueError, IndexError):
-                pass
+        depth, movetime = self.parse_go_limits(tokens, self.board)
 
         self.searcher.nodes = 0
         self.searcher.stop = False
