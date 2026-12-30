@@ -120,6 +120,27 @@ class UCIEngineTests(unittest.TestCase):
         )
         self.assertEqual(movetime, 125)
 
+    def test_go_depth_one_is_preserved(self):
+        engine = UCIEngine()
+        depth, movetime = engine.parse_go_limits(["depth", "1"])
+        self.assertEqual(depth, 1)
+        self.assertIsNone(movetime)
+
+    def test_depth_one_search_returns_legal_move(self):
+        engine = UCIEngine()
+        messages = []
+        engine.send = messages.append
+        engine.go(["depth", "1"])
+        thread = engine.search_thread
+        self.assertIsNotNone(thread)
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive(), "depth-1 search did not finish")
+        self.assertTrue(any(line.startswith("info depth 1 ") for line in messages))
+        best_lines = [line for line in messages if line.startswith("bestmove ")]
+        self.assertEqual(len(best_lines), 1)
+        move = chess.Move.from_uci(best_lines[0].split()[1])
+        self.assertIn(move, engine.board.legal_moves)
+
     def test_go_infinite_uses_maximum_search_depth_without_deadline(self):
         engine = UCIEngine()
         depth, movetime = engine.parse_go_limits(["infinite"])
