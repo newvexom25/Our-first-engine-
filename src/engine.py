@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 import time
+import threading
 from dataclasses import dataclass
 from typing import Optional
 
@@ -204,6 +205,7 @@ class UCIEngine:
         self.board = chess.Board()
         self.searcher = Searcher()
         self.multipv = 1
+        self.search_thread: Optional[threading.Thread] = None
 
     def send(self, message: str) -> None:
         print(message, flush=True)
@@ -229,7 +231,14 @@ class UCIEngine:
             board.push(move)
         self.board = board
 
+    def finish_search(self) -> None:
+        if self.search_thread is not None and self.search_thread.is_alive():
+            self.searcher.stop = True
+            self.search_thread.join()
+        self.search_thread = None
+
     def go(self, tokens: list[str]) -> None:
+        self.finish_search()
         depth, movetime = 4, None
         if "depth" in tokens:
             try:
@@ -243,23 +252,29 @@ class UCIEngine:
                 pass
         self.searcher.nodes, self.searcher.stop = 0, False
         self.searcher.deadline = time.monotonic() + movetime / 1000 if movetime else None
-        roots = self.searcher.root_branches(self.board.copy(), depth, width=20)
-        roots = [r for r in roots if r.branches]
-        if not roots:
-            self.send("bestmove 0000")
-            return
-        roots.sort(key=lambda r: r.branches[0].score, reverse=True)
-        for rank, root in enumerate(roots[:self.multipv], 1):
-            branch = root.branches[0]
-            pv = " ".join(m.uci() for m in branch.pv)
-            score = branch.score
-            if abs(score) >= MATE - 1000:
-                mate_moves = max(1, (MATE - abs(score) + 1) // 2)
-                score_text = f"score mate {mate_moves if score > 0 else -mate_moves}"
-            else:
-                score_text = f"score cp {score}"
-            self.send(f"info depth {depth} multipv {rank} nodes {self.searcher.nodes} {score_text} pv {pv}")
-        self.send(f"bestmove {roots[0].move.uci()}")
+        board = self.board.copy()
+
+        def worker() -> None:
+            roots = self.searcher.root_branches(board, depth, width=20)
+            roots = [r for r in roots if r.branches]
+            if not roots:
+                self.send("bestmove 0000")
+                return
+            roots.sort(key=lambda r: r.branches[0].score, reverse=True)
+            for rank, root in enumerate(roots[:self.multipv], 1):
+                branch = root.branches[0]
+                pv = " ".join(m.uci() for m in branch.pv)
+                score = branch.score
+                if abs(score) >= MATE - 1000:
+                    mate_moves = max(1, (MATE - abs(score) + 1) // 2)
+                    score_text = f"score mate {mate_moves if score > 0 else -mate_moves}"
+                else:
+                    score_text = f"score cp {score}"
+                self.send(f"info depth {depth} multipv {rank} nodes {self.searcher.nodes} {score_text} pv {pv}")
+            self.send(f"bestmove {roots[0].move.uci()}")
+
+        self.search_thread = threading.Thread(target=worker, daemon=True)
+        self.search_thread.start()
 
     def loop(self) -> None:
         for raw in sys.stdin:
@@ -276,18 +291,21 @@ class UCIEngine:
                 elif command == "isready":
                     self.send("readyok")
                 elif command == "ucinewgame":
+                    self.finish_search()
                     self.board, self.searcher = chess.Board(), Searcher()
                 elif command == "setoption" and "name" in args and "value" in args:
                     ni, vi = args.index("name"), args.index("value")
                     if " ".join(args[ni + 1:vi]).lower() == "multipv":
                         self.multipv = max(1, min(20, int(args[vi + 1])))
                 elif command == "position":
+                    self.finish_search()
                     self.set_position(args)
                 elif command == "go":
                     self.go(args)
                 elif command == "stop":
-                    self.searcher.stop = True
+                    self.finish_search()
                 elif command == "quit":
+                    self.finish_search()
                     break
                 elif command == "d":
                     self.send(str(self.board))
