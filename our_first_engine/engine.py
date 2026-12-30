@@ -398,30 +398,44 @@ class UCIEngine:
         fallback = next(iter(board.legal_moves), None)
 
         def worker() -> None:
-            roots = self.searcher.root_branches(board, depth, width=20)
-            valid_roots = [root for root in roots if root.branches]
-            if not valid_roots:
+            expected_roots = board.legal_moves.count()
+            completed_roots: list[RootBranches] = []
+            completed_depth = 0
+
+            # Iterative deepening preserves the last fully completed result.
+            # If stop/time expires during a deeper pass, the partial pass is
+            # discarded rather than replacing a valid earlier answer.
+            for current_depth in range(2, depth + 1):
+                roots = self.searcher.root_branches(board, current_depth, width=20)
+                if self.searcher.should_stop() or len(roots) != expected_roots:
+                    break
+                valid = [root for root in roots if root.branches]
+                if not valid:
+                    break
+                completed_roots = valid
+                completed_depth = current_depth
+                completed_roots.sort(
+                    key=lambda root: root.branches[0].score,
+                    reverse=True,
+                )
+                for rank, root in enumerate(completed_roots[:self.multipv], 1):
+                    branch = root.branches[0]
+                    pv_text = " ".join(move.uci() for move in branch.pv)
+                    score = branch.score
+                    if abs(score) >= MATE - 1000:
+                        mate_moves = max(1, (MATE - abs(score) + 1) // 2)
+                        score_text = f"score mate {mate_moves if score > 0 else -mate_moves}"
+                    else:
+                        score_text = f"score cp {score}"
+                    self.send(
+                        f"info depth {completed_depth} multipv {rank} "
+                        f"nodes {self.searcher.nodes} {score_text} pv {pv_text}"
+                    )
+
+            if not completed_roots:
                 self.send(f"bestmove {fallback.uci()}" if fallback else "bestmove 0000")
                 return
-
-            valid_roots.sort(
-                key=lambda root: root.branches[0].score,
-                reverse=True,
-            )
-            for rank, root in enumerate(valid_roots[:self.multipv], 1):
-                branch = root.branches[0]
-                pv_text = " ".join(move.uci() for move in branch.pv)
-                score = branch.score
-                if abs(score) >= MATE - 1000:
-                    mate_moves = max(1, (MATE - abs(score) + 1) // 2)
-                    score_text = f"score mate {mate_moves if score > 0 else -mate_moves}"
-                else:
-                    score_text = f"score cp {score}"
-                self.send(
-                    f"info depth {depth} multipv {rank} nodes {self.searcher.nodes} "
-                    f"{score_text} pv {pv_text}"
-                )
-            self.send(f"bestmove {valid_roots[0].move.uci()}")
+            self.send(f"bestmove {completed_roots[0].move.uci()}")
 
         self.search_thread = threading.Thread(target=worker, daemon=True)
         self.search_thread.start()
