@@ -194,6 +194,11 @@ class UCIEngine:
             except (ValueError, IndexError):
                 pass
 
+        self.searcher.nodes = 0
+        self.searcher.stop = False
+        self.searcher.deadline = (
+            time.monotonic() + movetime / 1000 if movetime is not None else None
+        )
         root_moves = self.searcher.ordered_moves(self.board)
         if not root_moves:
             self.send("bestmove 0000")
@@ -211,8 +216,6 @@ class UCIEngine:
             )
             self.board.pop()
             candidates.append((-score, move, [move] + child_pv, self.searcher.nodes))
-            if movetime is not None:
-                self.searcher.deadline = time.monotonic() + movetime / 1000
         candidates.sort(key=lambda item: item[0], reverse=True)
         if not candidates:
             self.send("bestmove 0000")
