@@ -10,7 +10,7 @@ An independent, calculation-first chess engine with a UCI interface. This reposi
 - The current evaluator uses terminal outcomes and material balance only. It does not add positional or strategic scores.
 - Every legal first move is considered, including sacrifices and moves with an immediate material loss.
 - Beneath each first move, the search retains up to 20 of the opponent's strongest reply lines. Checks, captures, and promotions receive tactical-preservation priority.
-- UCI supports engine identification, position setup, depth and movetime limits, side-to-move clock allocation (`wtime`/`btime`, increments, and `movestogo`), MultiPV, stopping, and quitting. `go infinite` currently searches up to the engine's depth-12 ceiling and can be stopped; it is not yet an unbounded iterative-deepening search.
+- UCI supports engine identification, position setup, depth and movetime limits, side-to-move clock allocation (`wtime`/`btime`, increments, and `movestogo`), MultiPV, stopping, and quitting. Searches use iterative deepening from depth 2 to the requested depth, retaining the last fully completed iteration if a deeper pass is interrupted. `go infinite` currently uses a depth-12 ceiling and can be stopped; it is not yet an unbounded iterative-deepening search.
 
 ## Important search limitation
 
