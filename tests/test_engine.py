@@ -97,6 +97,76 @@ class UCIEngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             engine.set_position(["startpos", "moves", "e2e5"])
 
+    def test_go_clock_allocation_uses_side_to_move_clock_and_increment(self):
+        engine = UCIEngine()
+        depth, movetime = engine.parse_go_limits(
+            ["wtime", "60000", "btime", "30000", "winc", "1000",
+             "binc", "500", "movestogo", "30"]
+        )
+        self.assertEqual(depth, 4)
+        self.assertEqual(movetime, 2700)
+
+        engine.board.turn = chess.BLACK
+        _, black_time = engine.parse_go_limits(
+            ["wtime", "60000", "btime", "30000", "winc", "1000",
+             "binc", "500", "movestogo", "10"]
+        )
+        self.assertEqual(black_time, 3250)
+
+    def test_go_movetime_overrides_clock_allocation(self):
+        engine = UCIEngine()
+        _, movetime = engine.parse_go_limits(
+            ["wtime", "60000", "winc", "1000", "movetime", "125"]
+        )
+        self.assertEqual(movetime, 125)
+
+    def test_go_depth_one_is_preserved(self):
+        engine = UCIEngine()
+        depth, movetime = engine.parse_go_limits(["depth", "1"])
+        self.assertEqual(depth, 1)
+        self.assertIsNone(movetime)
+
+    def test_depth_one_search_returns_legal_move(self):
+        engine = UCIEngine()
+        messages = []
+        engine.send = messages.append
+        engine.go(["depth", "1"])
+        thread = engine.search_thread
+        self.assertIsNotNone(thread)
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive(), "depth-1 search did not finish")
+        self.assertTrue(any(line.startswith("info depth 1 ") for line in messages))
+        best_lines = [line for line in messages if line.startswith("bestmove ")]
+        self.assertEqual(len(best_lines), 1)
+        move = chess.Move.from_uci(best_lines[0].split()[1])
+        self.assertIn(move, engine.board.legal_moves)
+
+    def test_go_infinite_uses_maximum_search_depth_without_deadline(self):
+        engine = UCIEngine()
+        depth, movetime = engine.parse_go_limits(["infinite"])
+        self.assertEqual(depth, 12)
+        self.assertIsNone(movetime)
+
+    def test_go_clock_allocation_keeps_a_positive_budget(self):
+        engine = UCIEngine()
+        _, movetime = engine.parse_go_limits(["wtime", "0", "winc", "0"])
+        self.assertEqual(movetime, 1)
+
+    def test_completed_search_iteration_reports_depth_and_legal_bestmove(self):
+        engine = UCIEngine()
+        messages = []
+        engine.send = messages.append
+        engine.go(["depth", "2"])
+        thread = engine.search_thread
+        self.assertIsNotNone(thread)
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive(), "depth-2 search did not finish")
+        self.assertTrue(any(line.startswith("info depth 2 ") for line in messages))
+        best_lines = [line for line in messages if line.startswith("bestmove ")]
+        self.assertEqual(len(best_lines), 1)
+        move = chess.Move.from_uci(best_lines[0].split()[1])
+        self.assertIn(move, engine.board.legal_moves)
+
     def test_timed_search_always_returns_a_legal_fallback_move(self):
         engine = UCIEngine()
         messages = []

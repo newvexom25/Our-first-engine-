@@ -226,6 +226,18 @@ class Searcher:
         are discarded if a time/stop limit interrupts their calculation.
         """
         roots: list[RootBranches] = []
+        if depth <= 1:
+            # A genuine one-ply UCI search: evaluate every legal root move
+            # from the opponent-to-move position, then convert to root POV.
+            for root_move in self.ordered_moves(board):
+                if self.should_stop():
+                    break
+                board.push(root_move)
+                score = -evaluate(board)
+                board.pop()
+                roots.append(RootBranches(root_move, [Branch(score, [root_move])]))
+            return roots
+
         for root_move in self.ordered_moves(board):
             if self.should_stop():
                 break
@@ -285,7 +297,7 @@ class Searcher:
             time.monotonic() + movetime_ms / 1000
             if movetime_ms is not None else None
         )
-        roots = self.root_branches(board, max(2, depth), width=20)
+        roots = self.root_branches(board, max(1, depth), width=20)
         valid_roots = [root for root in roots if root.branches]
         if not valid_roots:
             fallback = next(iter(board.legal_moves), None)
@@ -339,20 +351,55 @@ class UCIEngine:
             thread.join()
         self.search_thread = None
 
+    @staticmethod
+    def _go_integer(tokens: list[str], name: str) -> Optional[int]:
+        """Read an integer-valued UCI go parameter, if present and valid."""
+        try:
+            index = tokens.index(name)
+            value = int(tokens[index + 1])
+        except (ValueError, IndexError):
+            return None
+        return max(0, value)
+
+    def parse_go_limits(
+        self, tokens: list[str], board: Optional[chess.Board] = None
+    ) -> tuple[int, Optional[int]]:
+        """Return (depth, movetime_ms) from common UCI go limits.
+
+        Explicit movetime takes precedence. Otherwise, use the clock belonging
+        to the side to move, reserving a small safety margin and allocating a
+        share of the remaining time plus most of the increment.
+        """
+        depth_value = self._go_integer(tokens, "depth")
+        depth = max(1, min(12, depth_value)) if depth_value is not None else 4
+
+        if "infinite" in tokens:
+            return 12, None
+
+        movetime = self._go_integer(tokens, "movetime")
+        if movetime is not None:
+            return depth, max(1, movetime)
+
+        position = board or self.board
+        clock_name = "wtime" if position.turn == chess.WHITE else "btime"
+        increment_name = "winc" if position.turn == chess.WHITE else "binc"
+        remaining = self._go_integer(tokens, clock_name)
+        if remaining is None:
+            return depth, None
+
+        increment = self._go_integer(tokens, increment_name) or 0
+        moves_to_go = self._go_integer(tokens, "movestogo") or 30
+        moves_to_go = max(1, moves_to_go)
+
+        # Keep time in reserve for communication and the next move.
+        reserve = max(20, remaining // 20)
+        usable = max(1, remaining - reserve)
+        allocation = usable // moves_to_go + (increment * 4 // 5)
+        return depth, max(1, min(usable, allocation))
+
     def go(self, tokens: list[str]) -> None:
         self.finish_search()
-        depth = 4
-        movetime: Optional[int] = None
-        if "depth" in tokens:
-            try:
-                depth = max(2, min(12, int(tokens[tokens.index("depth") + 1])))
-            except (ValueError, IndexError):
-                pass
-        if "movetime" in tokens:
-            try:
-                movetime = max(1, int(tokens[tokens.index("movetime") + 1]))
-            except (ValueError, IndexError):
-                pass
+        depth, movetime = self.parse_go_limits(tokens, self.board)
 
         self.searcher.nodes = 0
         self.searcher.stop = False
@@ -363,30 +410,44 @@ class UCIEngine:
         fallback = next(iter(board.legal_moves), None)
 
         def worker() -> None:
-            roots = self.searcher.root_branches(board, depth, width=20)
-            valid_roots = [root for root in roots if root.branches]
-            if not valid_roots:
+            expected_roots = board.legal_moves.count()
+            completed_roots: list[RootBranches] = []
+            completed_depth = 0
+
+            # Iterative deepening preserves the last fully completed result.
+            # If stop/time expires during a deeper pass, the partial pass is
+            # discarded rather than replacing a valid earlier answer.
+            for current_depth in range(1, depth + 1):
+                roots = self.searcher.root_branches(board, current_depth, width=20)
+                if self.searcher.should_stop() or len(roots) != expected_roots:
+                    break
+                valid = [root for root in roots if root.branches]
+                if not valid:
+                    break
+                completed_roots = valid
+                completed_depth = current_depth
+                completed_roots.sort(
+                    key=lambda root: root.branches[0].score,
+                    reverse=True,
+                )
+                for rank, root in enumerate(completed_roots[:self.multipv], 1):
+                    branch = root.branches[0]
+                    pv_text = " ".join(move.uci() for move in branch.pv)
+                    score = branch.score
+                    if abs(score) >= MATE - 1000:
+                        mate_moves = max(1, (MATE - abs(score) + 1) // 2)
+                        score_text = f"score mate {mate_moves if score > 0 else -mate_moves}"
+                    else:
+                        score_text = f"score cp {score}"
+                    self.send(
+                        f"info depth {completed_depth} multipv {rank} "
+                        f"nodes {self.searcher.nodes} {score_text} pv {pv_text}"
+                    )
+
+            if not completed_roots:
                 self.send(f"bestmove {fallback.uci()}" if fallback else "bestmove 0000")
                 return
-
-            valid_roots.sort(
-                key=lambda root: root.branches[0].score,
-                reverse=True,
-            )
-            for rank, root in enumerate(valid_roots[:self.multipv], 1):
-                branch = root.branches[0]
-                pv_text = " ".join(move.uci() for move in branch.pv)
-                score = branch.score
-                if abs(score) >= MATE - 1000:
-                    mate_moves = max(1, (MATE - abs(score) + 1) // 2)
-                    score_text = f"score mate {mate_moves if score > 0 else -mate_moves}"
-                else:
-                    score_text = f"score cp {score}"
-                self.send(
-                    f"info depth {depth} multipv {rank} nodes {self.searcher.nodes} "
-                    f"{score_text} pv {pv_text}"
-                )
-            self.send(f"bestmove {valid_roots[0].move.uci()}")
+            self.send(f"bestmove {completed_roots[0].move.uci()}")
 
         self.search_thread = threading.Thread(target=worker, daemon=True)
         self.search_thread.start()
