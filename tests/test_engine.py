@@ -1,8 +1,9 @@
 import unittest
+from unittest.mock import Mock
 
 import chess
 
-from src.engine import Searcher, evaluate, select_reply_branches
+from src.engine import Searcher, UCIEngine, evaluate, select_reply_branches
 
 
 class EngineRulesTests(unittest.TestCase):
@@ -83,6 +84,45 @@ class EngineRulesTests(unittest.TestCase):
         before = board.fen()
         Searcher().search(board, depth=2)
         self.assertEqual(board.fen(), before)
+
+
+class UCIEngineTests(unittest.TestCase):
+    def test_position_command_applies_legal_moves(self):
+        engine = UCIEngine()
+        engine.set_position(["startpos", "moves", "e2e4", "e7e5"])
+        self.assertEqual(engine.board.ply(), 2)
+
+    def test_position_command_rejects_illegal_moves(self):
+        engine = UCIEngine()
+        with self.assertRaises(ValueError):
+            engine.set_position(["startpos", "moves", "e2e5"])
+
+    def test_timed_search_always_returns_a_legal_fallback_move(self):
+        engine = UCIEngine()
+        messages = []
+        engine.send = messages.append
+        start = chess.Board()
+        engine.go(["movetime", "1"])
+        thread = engine.search_thread
+        self.assertIsNotNone(thread)
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive(), "search did not respect its time limit")
+        best_lines = [line for line in messages if line.startswith("bestmove ")]
+        self.assertEqual(len(best_lines), 1)
+        move = chess.Move.from_uci(best_lines[0].split()[1])
+        self.assertIn(move, start.legal_moves)
+
+    def test_checkmated_position_returns_uci_null_move(self):
+        engine = UCIEngine()
+        engine.board = chess.Board("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")
+        messages = []
+        engine.send = messages.append
+        engine.go(["depth", "2"])
+        thread = engine.search_thread
+        self.assertIsNotNone(thread)
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertIn("bestmove 0000", messages)
 
 
 if __name__ == "__main__":
