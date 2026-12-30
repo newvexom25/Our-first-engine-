@@ -431,5 +431,9 @@ class UCIEngine:
                 self.send(f"info string command error: {exc}")
 
 
-if __name__ == "__main__":
+def main() -> None:
     UCIEngine().loop()
+
+
+if __name__ == "__main__":
+    main()
