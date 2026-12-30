@@ -34,7 +34,14 @@ python -m pip install -r requirements.txt
 python -m our_first_engine.engine
 ```
 
-The program communicates through UCI on standard input/output. It is a Python package; it is not currently a standalone Android app or native executable.
+The program communicates through UCI on standard input/output. The CI workflow is configured to create standalone desktop executables after the tests pass:
+- Windows: `our-first-engine.exe`
+- Linux: `our-first-engine`
+- macOS: `our-first-engine`
+
+Each executable is built on its matching operating-system runner and uploaded as a separate GitHub Actions artifact. In a UCI-compatible chess GUI, select the executable as an external UCI engine. The current workflow builds for each runner's default architecture; additional architecture targets may be needed for specific devices.
+
+These desktop executables are not Android binaries. Android needs a separate ARM64 build and a host app that can launch a native process. OpenChess's current browser-worker engine importer cannot directly launch this Python UCI process.
 
 ## Test
 
