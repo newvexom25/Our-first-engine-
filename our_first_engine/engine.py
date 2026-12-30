@@ -226,6 +226,18 @@ class Searcher:
         are discarded if a time/stop limit interrupts their calculation.
         """
         roots: list[RootBranches] = []
+        if depth <= 1:
+            # A genuine one-ply UCI search: evaluate every legal root move
+            # from the opponent-to-move position, then convert to root POV.
+            for root_move in self.ordered_moves(board):
+                if self.should_stop():
+                    break
+                board.push(root_move)
+                score = -evaluate(board)
+                board.pop()
+                roots.append(RootBranches(root_move, [Branch(score, [root_move])]))
+            return roots
+
         for root_move in self.ordered_moves(board):
             if self.should_stop():
                 break
@@ -285,7 +297,7 @@ class Searcher:
             time.monotonic() + movetime_ms / 1000
             if movetime_ms is not None else None
         )
-        roots = self.root_branches(board, max(2, depth), width=20)
+        roots = self.root_branches(board, max(1, depth), width=20)
         valid_roots = [root for root in roots if root.branches]
         if not valid_roots:
             fallback = next(iter(board.legal_moves), None)
@@ -359,7 +371,7 @@ class UCIEngine:
         share of the remaining time plus most of the increment.
         """
         depth_value = self._go_integer(tokens, "depth")
-        depth = max(2, min(12, depth_value)) if depth_value else 4
+        depth = max(1, min(12, depth_value)) if depth_value is not None else 4
 
         if "infinite" in tokens:
             return 12, None
@@ -405,7 +417,7 @@ class UCIEngine:
             # Iterative deepening preserves the last fully completed result.
             # If stop/time expires during a deeper pass, the partial pass is
             # discarded rather than replacing a valid earlier answer.
-            for current_depth in range(2, depth + 1):
+            for current_depth in range(1, depth + 1):
                 roots = self.searcher.root_branches(board, current_depth, width=20)
                 if self.searcher.should_stop() or len(roots) != expected_roots:
                     break
