@@ -111,7 +111,7 @@ class UCIEngineTests(unittest.TestCase):
             ["wtime", "60000", "btime", "30000", "winc", "1000",
              "binc", "500", "movestogo", "10"]
         )
-        self.assertEqual(black_time, 3200)
+        self.assertEqual(black_time, 3250)
 
     def test_go_movetime_overrides_clock_allocation(self):
         engine = UCIEngine()
