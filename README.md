@@ -31,7 +31,7 @@ Alternatively, run directly from the repository:
 
 ```bash
 python -m pip install -r requirements.txt
-python -m src.engine
+python -m our_first_engine.engine
 ```
 
 The program communicates through UCI on standard input/output. It is a Python package; it is not currently a standalone Android app or native executable.
