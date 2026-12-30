@@ -31,7 +31,27 @@ jobs:
         run: python -m pip wheel --no-deps --wheel-dir dist .
       - name: Build source archive
         run: |
-          python -m zipfile -c dist/our-first-calculation-engine-source.zip README.md pyproject.toml requirements.txt src tests .github
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          source_items = [
+              Path("README.md"),
+              Path("pyproject.toml"),
+              Path("requirements.txt"),
+              Path("src"),
+              Path("tests"),
+              Path(".github"),
+          ]
+          with ZipFile("dist/our-first-calculation-engine-source.zip", "w", ZIP_DEFLATED) as archive:
+              for item in source_items:
+                  if item.is_file():
+                      archive.write(item, item.as_posix())
+                  elif item.is_dir():
+                      for path in item.rglob("*"):
+                          if path.is_file():
+                              archive.write(path, path.as_posix())
+          PY
       - name: Upload tested downloads
         uses: actions/upload-artifact@v4
         with:
