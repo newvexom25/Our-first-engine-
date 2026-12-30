@@ -174,7 +174,7 @@ class Searcher:
                     board.pop()
                     candidates.append((child_score, [root, reply] + child_pv, tactical))
             board.pop()
-            candidates.sort(key=lambda x: x[0], reverse=True)
+            candidates.sort(key=lambda x: x[0])  # opponent chooses the worst line for the root player
             kept = candidates[:max(1, width)]
             # Tactical diversity reserve: don't lose every forcing line merely
             # because a shallow material score ranks it below quiet replies.
@@ -184,7 +184,7 @@ class Searcher:
                         kept.append(item)
                     elif width > 1:
                         kept[-1] = item
-            kept.sort(key=lambda x: x[0], reverse=True)
+            kept.sort(key=lambda x: x[0])
             roots.append(RootBranches(root, [Branch(s, pv) for s, pv, _ in kept]))
         return roots
 
@@ -241,13 +241,25 @@ class UCIEngine:
                 movetime = max(1, int(tokens[tokens.index("movetime") + 1]))
             except (ValueError, IndexError):
                 pass
-        result = self.searcher.search(self.board.copy(), depth, movetime)
-        if not result.pv:
+        self.searcher.nodes, self.searcher.stop = 0, False
+        self.searcher.deadline = time.monotonic() + movetime / 1000 if movetime else None
+        roots = self.searcher.root_branches(self.board.copy(), depth, width=20)
+        roots = [r for r in roots if r.branches]
+        if not roots:
             self.send("bestmove 0000")
             return
-        self.send(f"info depth {depth} nodes {result.nodes} score cp {result.score} pv " +
-                  " ".join(m.uci() for m in result.pv))
-        self.send(f"bestmove {result.pv[0].uci()}")
+        roots.sort(key=lambda r: r.branches[0].score, reverse=True)
+        for rank, root in enumerate(roots[:self.multipv], 1):
+            branch = root.branches[0]
+            pv = " ".join(m.uci() for m in branch.pv)
+            score = branch.score
+            if abs(score) >= MATE - 1000:
+                mate_moves = max(1, (MATE - abs(score) + 1) // 2)
+                score_text = f"score mate {mate_moves if score > 0 else -mate_moves}"
+            else:
+                score_text = f"score cp {score}"
+            self.send(f"info depth {depth} multipv {rank} nodes {self.searcher.nodes} {score_text} pv {pv}")
+        self.send(f"bestmove {roots[0].move.uci()}")
 
     def loop(self) -> None:
         for raw in sys.stdin:
