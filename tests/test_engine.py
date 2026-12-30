@@ -2,7 +2,7 @@ import unittest
 
 import chess
 
-from src.engine import Searcher, evaluate
+from src.engine import Searcher, evaluate, select_reply_branches
 
 
 class EngineRulesTests(unittest.TestCase):
@@ -20,6 +20,11 @@ class EngineRulesTests(unittest.TestCase):
         board = chess.Board("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")
         self.assertTrue(board.is_checkmate())
         self.assertEqual(evaluate(board), -100_000)
+
+    def test_stalemate_is_a_draw(self):
+        board = chess.Board("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")
+        self.assertTrue(board.is_stalemate())
+        self.assertEqual(evaluate(board), 0)
 
     def test_search_returns_a_legal_move(self):
         board = chess.Board()
@@ -43,19 +48,35 @@ class EngineRulesTests(unittest.TestCase):
         promotions = [m for m in board.legal_moves if m.from_square == chess.A7]
         self.assertEqual(len(promotions), 4)
 
-    def test_each_legal_root_move_gets_its_own_reply_branch_set(self):
+    def test_each_legal_root_move_gets_up_to_twenty_reply_branches(self):
         board = chess.Board()
-        searcher = Searcher()
-        roots = searcher.root_branches(board, depth=2, width=20)
-        self.assertEqual({r.move for r in roots}, set(board.legal_moves))
-        self.assertTrue(all(1 <= len(r.branches) <= 20 for r in roots))
+        roots = Searcher().root_branches(board, depth=2, width=20)
+        self.assertEqual({root.move for root in roots}, set(board.legal_moves))
+        self.assertTrue(all(len(root.branches) == 20 for root in roots))
+
+    def test_every_move_in_each_branch_is_legal_in_sequence(self):
+        board = chess.Board()
+        roots = Searcher().root_branches(board, depth=3, width=20)
         for root in roots:
             for branch in root.branches:
-                self.assertEqual(branch.pv[0], root.move)
-                if len(branch.pv) > 1:
-                    after_root = board.copy()
-                    after_root.push(root.move)
-                    self.assertIn(branch.pv[1], after_root.legal_moves)
+                position = board.copy()
+                for move in branch.pv:
+                    self.assertIn(move, position.legal_moves)
+                    position.push(move)
+
+    def test_reply_branches_are_ranked_for_opponent_choice(self):
+        board = chess.Board()
+        roots = Searcher().root_branches(board, depth=2, width=20)
+        for root in roots:
+            scores = [branch.score for branch in root.branches]
+            self.assertEqual(scores, sorted(scores))
+
+    def test_tactical_reply_is_reserved_when_outside_top_twenty(self):
+        quiet = [(score, [chess.Move.null()], False) for score in range(20)]
+        forcing = (50, [chess.Move.null()], True)
+        selected = select_reply_branches(quiet + [forcing], width=20)
+        self.assertEqual(len(selected), 20)
+        self.assertIn(forcing, selected)
 
     def test_search_does_not_mutate_input_board(self):
         board = chess.Board()
